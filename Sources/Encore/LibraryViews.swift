@@ -55,6 +55,7 @@ struct SongsView: View {
 
 struct SongView: View {
     @EnvironmentObject var library: Library
+    @EnvironmentObject var player: Player
     @Environment(\.dismiss) private var dismiss
     let id: UUID
     @State private var choosing = false
@@ -73,6 +74,8 @@ struct SongView: View {
                         Button("Name This Song") { choosing = true }.buttonStyle(.borderedProminent)
                     }
                     PlayButtons(list: takes).padding(.top, 8)
+                    Button { player.record(for: id) } label: { Label("Record a New Take", systemImage: "record.circle").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).tint(.red).controlSize(.large)
                 }
                 .frame(maxWidth: .infinity)
                 .listRowSeparator(.hidden)
@@ -254,7 +257,10 @@ struct RecordingsView: View {
         }
         .listStyle(.plain)
         .navigationTitle("Recordings")
-        .toolbar { Button { Importer.pick(library) } label: { Image(systemName: "plus") }.accessibilityLabel("Import") }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { RecordButton() }
+            ToolbarItem(placement: .topBarTrailing) { Button { Importer.pick(library) } label: { Image(systemName: "plus") }.accessibilityLabel("Import") }
+        }
         .refreshable { await library.scan() }
     }
 }

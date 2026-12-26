@@ -103,6 +103,9 @@ struct NowPlayingView: View {
                     ForEach([10, 20, 30, 45, 60], id: \.self) { m in Button("\(m) minutes") { player.sleep(minutes: m) } }
                     if player.sleepAt != nil { Button("Turn Off") { player.sleep(minutes: nil) } }
                 } label: { Label(player.sleepAt.map { "Sleep at \($0.formatted(date: .omitted, time: .shortened))" } ?? "Sleep Timer", systemImage: "moon.zzz") }
+                Toggle(isOn: $player.skipSilence) { Label("Skip Silence", systemImage: "forward.frame") }
+                Button { player.editSound(r) } label: { Label("Edit Recording…", systemImage: "waveform") }
+                Button { player.record(for: r.songID) } label: { Label("Record Another Take", systemImage: "record.circle") }
                 ShareLink(item: Files.url(r.path)) { Label("Share…", systemImage: "square.and.arrow.up") }
             } label: { Image(systemName: "ellipsis").frame(width: 40, height: 40) }
                 .accessibilityLabel("More")

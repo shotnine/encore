@@ -9,6 +9,7 @@ struct RootView: View {
     var body: some View {
         tabs
             .sheet(isPresented: $player.showing) { NowPlayingView().presentationDragIndicator(.visible) }
+            .fullScreenCover(item: Binding(get: { player.studio }, set: { if $0 == nil { player.closeStudio() } })) { StudioView(studio: $0) }
             .alert("Encore", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                 Button("OK") {}
             } message: { Text(library.problem ?? "") }
@@ -161,7 +162,7 @@ struct RecordingRow: View {
             Button("Save") { library.rename(r.id, newName) }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Leave it empty to go back to the song's name.") }
-        .confirmationDialog("Delete this recording from Encore? The original in Voice Memos stays.", isPresented: $deleting, titleVisibility: .visible) {
+        .confirmationDialog("Delete this recording? It stays in Recently Deleted for 30 days.", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { player.forget(r.id); library.delete(r.id) }
         }
     }
@@ -176,10 +177,20 @@ struct RecordingRow: View {
         Button { sheet = .song } label: { Label("Choose Song…", systemImage: "music.note") }
         if r.songLocked { Button { library.unlock(r.id) } label: { Label("Sort Automatically", systemImage: "wand.and.stars") } }
         Button { newName = r.customTitle ?? ""; renaming = true } label: { Label("Rename…", systemImage: "pencil") }
+        Button { player.editSound(r) } label: { Label("Edit Recording…", systemImage: "waveform") }
+        if r.original != nil { Button { library.revert(r.id) } label: { Label("Undo All Edits", systemImage: "arrow.uturn.backward") } }
+        Button { library.duplicate(r.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
         Button { library.listenAgain([r.id]) } label: { Label("Listen Again", systemImage: "ear") }
         ShareLink(item: Files.url(r.path)) { Label("Share…", systemImage: "square.and.arrow.up") }
         Divider()
         Button(role: .destructive) { deleting = true } label: { Label("Delete…", systemImage: "trash") }
+    }
+}
+
+struct RecordButton: View {
+    @EnvironmentObject var player: Player
+    var body: some View {
+        Button { player.record() } label: { Image(systemName: "record.circle.fill").foregroundStyle(.red) }.accessibilityLabel("Record")
     }
 }
 
@@ -199,16 +210,35 @@ struct HomeView: View {
     @AppStorage(Pref.lookup) private var lookup = false
     @AppStorage(Pref.asked) private var asked = false
     @State private var settings = false
+    @State private var leftover = false
+    @State private var dropping = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                if leftover {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Unsaved recording", systemImage: "waveform.badge.exclamationmark").font(.headline)
+                        Text("Encore closed before this was saved. Nothing was lost.").font(.subheadline).foregroundStyle(.secondary)
+                        HStack {
+                            Button("Continue") { player.continueLeftover() }.buttonStyle(.borderedProminent)
+                            Button("Delete", role: .destructive) { dropping = true }.buttonStyle(.bordered)
+                        }
+                    }
+                    .card().padding(.horizontal)
+                }
                 if library.recordings.isEmpty { ImportHelp().padding(.horizontal) } else { content }
             }
             .padding(.vertical)
         }
         .navigationTitle("Home")
+        .onAppear { leftover = player.studio == nil && Studio.leftover != nil }
+        .onChange(of: player.studio == nil) { _, closed in leftover = closed && Studio.leftover != nil }
+        .confirmationDialog("Delete the unsaved recording?", isPresented: $dropping, titleVisibility: .visible) {
+            Button("Delete Recording", role: .destructive) { Studio.discardLeftover(); leftover = false }
+        }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { RecordButton() }
             ToolbarItem(placement: .topBarTrailing) { Button { Importer.pick(library) } label: { Image(systemName: "plus") }.accessibilityLabel("Import") }
             ToolbarItem(placement: .topBarTrailing) { Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings") }
         }
@@ -307,6 +337,7 @@ struct ImportHelp: View {
             step(4, "Come back here. Sorting starts by itself.")
             Text("For one recording, you can also tap Share and pick Encore. To bring in years of memos at once, use the computer script that comes with Encore.")
                 .font(.footnote).foregroundStyle(.secondary)
+            Text("Or tap the red button above to record something new.").font(.footnote).foregroundStyle(.secondary)
             Button { Importer.pick(library) } label: { Label("Import from Files", systemImage: "folder").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).controlSize(.large)
             if library.importing { ProgressView("Importing…") }
@@ -331,6 +362,10 @@ struct SettingsView: View {
     @AppStorage(Pref.lookup) private var lookup = false
     @AppStorage(Pref.asked) private var asked = false
     @AppStorage(Pref.awake) private var awake = true
+    @AppStorage(Pref.lossless) private var lossless = false
+    @AppStorage(Pref.stereo) private var stereo = false
+    @State private var sizes: (recordings: Int64, originals: Int64, trash: Int64)?
+    @State private var dropping = false
 
     var body: some View {
         NavigationStack {
@@ -346,6 +381,20 @@ struct SettingsView: View {
                     Toggle("Look up songs and lyrics", isOn: $lookup)
                 } footer: { Text("Sends short repeated phrases from your recordings, never the sound, to lrclib.net. Listening itself always happens on this iPhone.") }
                 Section { Toggle("Keep the screen on while listening", isOn: $awake) }
+                Section {
+                    Toggle("Lossless quality", isOn: $lossless)
+                    Toggle("Stereo", isOn: $stereo)
+                } header: { Text("Recording") } footer: { Text("Lossless files are several times larger. Stereo uses the iPhone's own microphones, held upright; on models without it, recordings are mono.") }
+                Section {
+                    if let s = sizes {
+                        LabeledContent("Recordings", value: s.recordings.formatted(.byteCount(style: .file)))
+                        if s.originals > 0 {
+                            LabeledContent("Originals of edited recordings", value: s.originals.formatted(.byteCount(style: .file)))
+                            Button("Delete Originals…", role: .destructive) { dropping = true }
+                        }
+                    }
+                    NavigationLink { TrashView() } label: { LabeledContent("Recently Deleted", value: (sizes?.trash ?? 0).formatted(.byteCount(style: .file))) }
+                } header: { Text("Storage") }
                 Section("Library") {
                     LabeledContent("Recordings", value: "\(library.recordings.count)")
                     LabeledContent("Songs", value: "\(library.songs.count)")
@@ -354,6 +403,10 @@ struct SettingsView: View {
                     if !failed.isEmpty { Button("Try \(failed.count) Failed Again") { library.listenAgain(failed.map(\.id)) } }
                 }
                 Section { ImportHelp().listRowInsets(EdgeInsets()) }
+            }
+            .task(id: library.trash.count) { sizes = await Task.detached { Library.sizes() }.value }
+            .confirmationDialog("Edited recordings can't go back to how they were after this.", isPresented: $dropping, titleVisibility: .visible) {
+                Button("Delete Originals", role: .destructive) { library.dropOriginals(); sizes?.originals = 0 }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

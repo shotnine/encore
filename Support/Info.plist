@@ -24,13 +24,15 @@
 	<key>CFBundleName</key>
 	<string>Encore</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.1</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Encore records your covers.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Encore listens to your recordings to sort them by song and show lyrics.</string>
 	<key>UIBackgroundModes</key>

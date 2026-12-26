@@ -49,6 +49,13 @@ public struct Recording: Codable, Identifiable, Equatable, Sendable {
     public var favorite = false
     public var plays = 0
     public var lastPlayed: Date?
+    // Optional, so libraries saved by earlier versions still load.
+    /// The audio from before the first edit, kept in the app's own storage.
+    public var original: String?
+    /// What the file was when it came in, so bringing the same memo in again is noticed after an edit.
+    public var importedPrint: String?
+    public var recordedHere: Bool?
+    public var deleted: Date?
 
     public init(path: String, fingerprint: String, memoTitle: String, date: Date, duration: Double) {
         self.path = path; self.fingerprint = fingerprint; self.memoTitle = memoTitle

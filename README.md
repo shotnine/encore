@@ -9,6 +9,9 @@ iOS doesn't let apps read the Voice Memos library, so Encore plays copies:
 - **A few at a time:** in Voice Memos, select recordings → Share → Save to Files → On My iPhone → Encore.
 - **Everything at once:** `tools/voice-memos-from-iphone.py` on a Linux computer (backup → extract → send).
 
+It also records: pause and resume, record over a part, trim, cut, undo, enhance with optional reverb, and
+new takes straight into a song with its lyrics on screen. Edits keep the original until you delete it.
+
 Listening uses Apple's on-device speech recognition. If you turn on lookup, short phrases that repeat
 in your recordings are sent to [LRCLIB](https://lrclib.net) to find song names and lyrics.
 

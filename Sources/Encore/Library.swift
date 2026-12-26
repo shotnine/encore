@@ -1,18 +1,23 @@
+import AVFoundation
+import Combine
 import EncoreCore
 import SwiftUI
 
 enum Pref {
     static let language = "language", second = "secondLanguage", lookup = "lookup", asked = "lookupAsked", awake = "keepAwake"
+    static let lossless = "lossless", stereo = "stereo", skipSilence = "skipSilence"
 }
 
 /// Every recording, song and playlist, and the work that sorts them: scan → listen → group → name → time the lyrics.
 @MainActor
 final class Library: ObservableObject {
-    struct Saved: Codable { var recordings: [Recording]; var songs: [Song]; var playlists: [Playlist] }
+    struct Saved: Codable { var recordings: [Recording]; var songs: [Song]; var playlists: [Playlist]; var trash: [Recording]? }
 
     @Published private(set) var recordings: [Recording] = [] { didSet { index = Dictionary(uniqueKeysWithValues: recordings.enumerated().map { ($1.id, $0) }) } }
     @Published private(set) var songs: [Song] = [] { didSet { songIndex = Dictionary(uniqueKeysWithValues: songs.enumerated().map { ($1.id, $0) }) } }
     @Published private(set) var playlists: [Playlist] = []
+    /// Deleted in the last 30 days, newest first.
+    @Published private(set) var trash: [Recording] = []
     /// What the playlists with phrases currently hold.
     @Published private(set) var smartItems: [UUID: [UUID]] = [:]
 
@@ -35,7 +40,7 @@ final class Library: ObservableObject {
     init() {
         if let data = try? Data(contentsOf: Self.file) {
             if let s = try? JSONDecoder().decode(Saved.self, from: data) {
-                recordings = s.recordings; songs = s.songs; playlists = s.playlists
+                recordings = s.recordings; songs = s.songs; playlists = s.playlists; trash = s.trash ?? []
                 // didSet doesn't run inside init.
                 index = Dictionary(uniqueKeysWithValues: recordings.enumerated().map { ($1.id, $0) })
                 songIndex = Dictionary(uniqueKeysWithValues: songs.enumerated().map { ($1.id, $0) })
@@ -88,7 +93,7 @@ final class Library: ObservableObject {
     func saveNow() {
         saveTask?.cancel()
         guard canSave else { return }
-        do { try JSONEncoder().encode(Saved(recordings: recordings, songs: songs, playlists: playlists)).write(to: Self.file, options: .atomic) }
+        do { try JSONEncoder().encode(Saved(recordings: recordings, songs: songs, playlists: playlists, trash: trash)).write(to: Self.file, options: .atomic) }
         catch { problem = "The library couldn't be saved: \(error.localizedDescription)" }
     }
 
@@ -118,6 +123,7 @@ final class Library: ObservableObject {
     func scan() async {
         if scanning { scanAgain = true; return }
         scanning = true
+        purgeTrash()
         repeat {
             scanAgain = false
             let paths = await Task.detached { Files.audioPaths() }.value
@@ -139,11 +145,14 @@ final class Library: ObservableObject {
 
     private func add(_ files: [FoundFile], there: Set<String>) {
         var byPrint = Dictionary(recordings.map { ($0.fingerprint, $0.id) }, uniquingKeysWith: { a, _ in a })
+        for r in recordings { if let p = r.importedPrint, byPrint[p] == nil { byPrint[p] = r.id } }
+        // Saved from the recorder, or restored, while this scan was running.
+        let taken = Set(recordings.map(\.path))
         var new: [Recording] = []
-        for f in files {
+        for f in files where !taken.contains(f.path) {
             if let id = byPrint[f.fingerprint] {
                 // Renamed or moved in the Files app: follow it. Otherwise it's a second copy.
-                if let r = recording(id), !there.contains(r.path) { edit(id) { $0.path = f.path } }
+                if let r = recording(id), r.fingerprint == f.fingerprint, !there.contains(r.path) { edit(id) { $0.path = f.path } }
                 continue
             }
             let r = Recording(path: f.path, fingerprint: f.fingerprint, memoTitle: f.title, date: f.date, duration: f.duration)
@@ -194,6 +203,8 @@ final class Library: ObservableObject {
                     self?.activity = text == "Listening…" ? "Listening · \(left) to go" : text
                 }
                 try Task.checkCancellation()
+                // Edited while it was being listened to: these words are for the old sound.
+                guard recording(r.id)?.fingerprint == r.fingerprint else { continue }
                 features[r.id] = nil
                 edit(r.id) { $0.words = words; $0.state = .done; $0.failure = nil; $0.lines = []; $0.linedUpWith = nil; $0.lookedUp = false }
             } catch {
@@ -382,12 +393,157 @@ final class Library: ObservableObject {
     func played(_ id: UUID) { edit(id) { $0.plays += 1; $0.lastPlayed = Date() } }
     func listenAgain(_ ids: [UUID]) { for id in ids { edit(id) { $0.state = .waiting; $0.failure = nil } }; restartWork() }
 
-    /// Deletes Encore's copy. The original in Voice Memos isn't touched.
-    func delete(_ id: UUID) {
+    // MARK: Recorded and edited here
+
+    func newName() -> String {
+        let used = recordings.compactMap { r in r.memoTitle.hasPrefix("New Recording ") ? Int(r.memoTitle.dropFirst(14)) : nil }
+        return "New Recording \((used.max() ?? 0) + 1)"
+    }
+
+    private static let originals = Files.support.appendingPathComponent("Originals", isDirectory: true)
+    private static let bin = Files.support.appendingPathComponent("Trash", isDirectory: true)
+
+    /// A free path in the app's folder, named after a date like Voice Memos does.
+    private func freePath(_ date: Date, _ ext: String) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd HHmmss"
+        let stem = f.string(from: date)
+        var name = "\(stem).\(ext)", n = 2
+        while FileManager.default.fileExists(atPath: Files.url(name).path) { name = "\(stem)-\(n).\(ext)"; n += 1 }
+        return name
+    }
+
+    func addRecorded(_ file: URL, title: String, date: Date, duration: Double, song: UUID?) throws {
+        guard let print = Files.fingerprint(file) else { throw AudioFailure.unreadable }
+        let path = freePath(date, file.pathExtension)
+        try FileManager.default.moveItem(at: file, to: Files.url(path))
+        var r = Recording(path: path, fingerprint: print, memoTitle: title.isEmpty ? newName() : title, date: date, duration: duration)
+        r.recordedHere = true
+        // A name that was typed stays on show; "New Recording 3" gives way to the song's.
+        if !title.isEmpty, !title.hasPrefix("New Recording ") { r.customTitle = title }
+        if let song, self.song(song) != nil { r.songID = song; r.songLocked = true }
+        recordings.append(r)
+        saveNow(); startWork()
+    }
+
+    /// Puts edited sound in place. The first time, the sound from before is kept so it can be brought back.
+    func replaceAudio(_ id: UUID, with file: URL, duration: Double) throws {
+        guard let r = recording(id), let print = Files.fingerprint(file) else { throw AudioFailure.unreadable }
+        let fm = FileManager.default, old = Files.url(r.path)
+        var kept = r.original
+        if kept == nil {
+            try fm.createDirectory(at: Self.originals, withIntermediateDirectories: true)
+            let name = "\(id.uuidString).\(old.pathExtension)"
+            try? fm.removeItem(at: Self.originals.appendingPathComponent(name))
+            try fm.copyItem(at: old, to: Self.originals.appendingPathComponent(name))
+            kept = name
+        }
+        let path = freePath(r.date, file.pathExtension)
+        try fm.moveItem(at: file, to: Files.url(path))
+        setAudio(id, path: path, print: print, duration: duration) { $0.original = kept; $0.importedPrint = $0.importedPrint ?? r.fingerprint }
+        try? fm.removeItem(at: old)
+        startWork()
+    }
+
+    /// Different sound for the same recording: it has to be listened to again.
+    private func setAudio(_ id: UUID, path: String, print: String, duration: Double, _ more: (inout Recording) -> Void) {
+        features[id] = nil
+        edit(id) {
+            $0.path = path; $0.fingerprint = print; $0.duration = duration
+            $0.state = .waiting; $0.words = []; $0.lines = []; $0.linedUpWith = nil
+            more(&$0)
+        }
+        saveNow()
+        restartWork()
+    }
+
+    func revert(_ id: UUID) {
+        guard let r = recording(id), let name = r.original else { return }
+        let kept = Self.originals.appendingPathComponent(name)
+        Task {
+            do {
+                guard let print = Files.fingerprint(kept), let d = try? await AVURLAsset(url: kept).load(.duration).seconds else { throw AudioFailure.unreadable }
+                let path = freePath(r.date, kept.pathExtension)
+                try FileManager.default.moveItem(at: kept, to: Files.url(path))
+                setAudio(id, path: path, print: print, duration: d) { $0.original = nil }
+                try? FileManager.default.removeItem(at: Files.url(r.path))
+                reverted.send(id)
+            } catch { problem = "Couldn't bring the original back: \(error.localizedDescription)" }
+        }
+    }
+    /// Tells the player its file changed.
+    let reverted = PassthroughSubject<UUID, Never>()
+
+    func duplicate(_ id: UUID) {
         guard let r = recording(id) else { return }
+        do {
+            let path = freePath(r.date, Files.url(r.path).pathExtension)
+            try FileManager.default.copyItem(at: Files.url(r.path), to: Files.url(path))
+            var c = r
+            c.id = UUID(); c.path = path; c.original = nil; c.added = Date(); c.plays = 0; c.lastPlayed = nil; c.favorite = false
+            c.customTitle = title(r) + " copy"
+            recordings.append(c); changed()
+        } catch { problem = "Couldn't duplicate: \(error.localizedDescription)" }
+    }
+
+    // MARK: Recently Deleted
+
+    static let trashDays = 30
+
+    func recover(_ id: UUID) {
+        guard let i = trash.firstIndex(where: { $0.id == id }) else { return }
+        var r = trash[i]
+        let from = Self.bin.appendingPathComponent(r.path)
+        do {
+            let path = freePath(r.date, from.pathExtension)
+            try FileManager.default.moveItem(at: from, to: Files.url(path))
+            r.path = path; r.deleted = nil
+            // Its song may have gone with it: then it's sorted afresh.
+            if song(r.songID) == nil { r.songID = nil; r.songLocked = false; r.lines = []; r.linedUpWith = nil; r.lookedUp = false }
+            trash.remove(at: i); recordings.append(r)
+            refreshSmart(); saveNow(); startWork()
+        } catch { problem = "Couldn't recover: \(error.localizedDescription)" }
+    }
+
+    func erase(_ ids: [UUID]) {
+        for r in trash where ids.contains(r.id) {
+            try? FileManager.default.removeItem(at: Self.bin.appendingPathComponent(r.path))
+            if let o = r.original { try? FileManager.default.removeItem(at: Self.originals.appendingPathComponent(o)) }
+        }
+        trash.removeAll { ids.contains($0.id) }
+        changed()
+    }
+
+    private func purgeTrash() {
+        let old = trash.filter { Date().timeIntervalSince($0.deleted ?? Date()) > Double(Self.trashDays) * 86400 }
+        if !old.isEmpty { erase(old.map(\.id)) }
+    }
+
+    /// How much room things take, in bytes.
+    nonisolated static func sizes() -> (recordings: Int64, originals: Int64, trash: Int64) {
+        func size(_ u: URL) -> Int64 {
+            let e = FileManager.default.enumerator(at: u, includingPropertiesForKeys: [.fileSizeKey])
+            return (e?.allObjects as? [URL] ?? []).reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+        }
+        let s = Files.support
+        return (size(Files.documents), size(s.appendingPathComponent("Originals")), size(s.appendingPathComponent("Trash")))
+    }
+
+    func dropOriginals() {
+        for r in recordings { if let o = r.original { try? FileManager.default.removeItem(at: Self.originals.appendingPathComponent(o)); edit(r.id) { $0.original = nil } } }
+    }
+
+    /// Moves Encore's copy to Recently Deleted. The one in Voice Memos isn't touched.
+    func delete(_ id: UUID) {
+        guard var r = recording(id) else { return }
         let u = Files.url(r.path)
         if FileManager.default.fileExists(atPath: u.path) {
-            do { try FileManager.default.removeItem(at: u) } catch { problem = "Couldn't delete: \(error.localizedDescription)"; return }
+            let name = "\(id.uuidString).\(u.pathExtension)"
+            do {
+                try FileManager.default.createDirectory(at: Self.bin, withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: u, to: Self.bin.appendingPathComponent(name))
+            } catch { problem = "Couldn't delete: \(error.localizedDescription)"; return }
+            r.path = name; r.deleted = Date()
+            trash.insert(r, at: 0)
         }
         recordings.removeAll { $0.id == id }
         for i in playlists.indices { playlists[i].items.removeAll { $0 == id } }

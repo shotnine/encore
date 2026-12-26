@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import EncoreCore
 import MediaPlayer
 import SwiftUI
@@ -13,6 +14,14 @@ final class Player: ObservableObject {
     @Published private(set) var playing = false
     @Published var speed: Float = 1 { didSet { if playing { av.rate = speed }; av.defaultRate = speed; showNowPlaying() } }
     @Published private(set) var sleepAt: Date?
+    @Published var skipSilence = UserDefaults.standard.bool(forKey: Pref.skipSilence) {
+        didSet { UserDefaults.standard.set(skipSilence, forKey: Pref.skipSilence); findSilence() }
+    }
+    /// The recorder, while it's open. It has the sound to itself.
+    @Published private(set) var studio: Studio?
+    private var quiet: [ClosedRange<Double>] = []
+    private var quietTask: Task<Void, Never>?
+    private var watch: AnyCancellable?
     let clock = PlayClock()
     /// The full-screen player, and which side of it shows.
     enum Page { case art, lyrics, queue }
@@ -57,6 +66,55 @@ final class Player: ObservableObject {
             MainActor.assumeIsolated { if gone { self?.pause() } }
         }
         remote()
+        watch = library.reverted.sink { [weak self] id in self?.fileChanged(id) }
+        if loaded != nil { findSilence() }
+    }
+
+    // MARK: Recorder
+
+    func record(for song: UUID? = nil) { openStudio(Studio.Session(song: song, title: library.newName())) }
+    func editSound(_ r: Recording) { openStudio(Studio.Session(editing: r.id, title: library.title(r))) }
+    func continueLeftover() { if let s = Studio.leftover { openStudio(s) } }
+
+    private func openStudio(_ s: Studio.Session) {
+        guard studio == nil else { return }
+        pause()
+        let old = Studio.leftover
+        let was = showing
+        showing = false
+        Task {
+            // The full-screen player has to be gone before the recorder can come up.
+            if was { try? await Task.sleep(for: .milliseconds(600)) }
+            guard studio == nil else { return }
+            // An unsaved recording is never thrown away for a new one.
+            let new = Studio(library: library, session: old ?? s, recovered: old != nil)
+            if old != nil { new.problem = "You have an unsaved recording from earlier. Save it or delete it first." }
+            studio = new
+        }
+    }
+
+    func closeStudio() {
+        let edited = studio?.session.editing
+        studio = nil
+        if let edited { fileChanged(edited) }
+    }
+
+    /// The recording's sound was edited: load the new file.
+    private func fileChanged(_ id: UUID) {
+        guard loaded == id else { return }
+        let t = clock.time, was = playing
+        pause(); load(at: min(t, max((current?.duration ?? 0) - 1, 0)))
+        if was { play() }
+    }
+
+    private func findSilence() {
+        quietTask?.cancel(); quiet = []
+        guard skipSilence, let r = current else { return }
+        let u = Files.url(r.path)
+        quietTask = Task {
+            let q = await Task.detached { (try? await AudioWork.peaks(u)).map { Silence.find($0, rate: AudioWork.peakRate) } ?? [] }.value
+            if !Task.isCancelled { quiet = q }
+        }
     }
 
     var current: Recording? { library.recording(queue.current) }
@@ -96,11 +154,12 @@ final class Player: ObservableObject {
         loaded = r.id; counted = false
         clock.time = time
         if time > 0 { seek(time) }
+        findSilence()
         showNowPlaying()
     }
 
     func play() {
-        guard loaded != nil else { return }
+        guard loaded != nil, studio == nil else { return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -130,6 +189,8 @@ final class Player: ObservableObject {
     private func tick(_ t: Double) {
         guard seeking == 0, t.isFinite else { return }
         clock.time = t
+        // Leave a breath at each end, so it doesn't sound cut.
+        if playing, let q = quiet.first(where: { t > $0.lowerBound + 0.3 && t < $0.upperBound - 0.6 }) { seek(q.upperBound - 0.3) }
         if playing, !counted, let r = current, t > min(20, r.duration / 2) { counted = true; library.played(r.id) }
     }
 
