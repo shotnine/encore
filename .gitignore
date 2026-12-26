@@ -5,3 +5,4 @@ Dev/.build/
 notes.md
 .swiftpm/
 __pycache__/
+.bsp/

@@ -12,5 +12,15 @@ iOS doesn't let apps read the Voice Memos library, so Encore plays copies:
 Listening uses Apple's on-device speech recognition. If you turn on lookup, short phrases that repeat
 in your recordings are sent to [LRCLIB](https://lrclib.net) to find song names and lyrics.
 
+## Install
+
+Add the shotnine source to AltStore or SideStore: `https://raw.githubusercontent.com/shotnine/altstore/main/source.json`.
+For this app on its own: `https://raw.githubusercontent.com/shotnine/encore/main/altstore/source.json`.
+Or download the IPA from the [releases](https://github.com/shotnine/encore/releases). Needs iOS 17 or later.
+
+This is an early version and hasn't been tested widely on iPhones yet.
+
+## Build
+
 - `./check.sh` tests the sorting, naming, lyrics timing and queue on Linux.
 - `./build.sh` builds the IPA with xtool (`--same` keeps the version).
