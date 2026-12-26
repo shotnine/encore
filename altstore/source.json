@@ -29,6 +29,15 @@
       },
       "versions": [
         {
+          "version": "0.2.0",
+          "buildVersion": "3",
+          "date": "2026-12-25",
+          "localizedDescription": "Record and edit your takes in Encore.\n\n- Tap the red button to record. Pause and resume, or move back and record over a part.\n- Open a song and tap Record a New Take: it's filed under that song, with the lyrics on screen while you sing.\n- Trim, cut out a section, undo and redo, on new recordings and on ones you imported.\n- Enhance evens out the volume and cuts rumble, with optional reverb.\n- Undo All Edits brings back the original. Deleted recordings stay in Recently Deleted for 30 days.\n- If the app closes while recording, the take is waiting on Home.\n- Also new: duplicate, skip silence, lossless and stereo recording, and storage sizes in Settings.",
+          "downloadURL": "https://github.com/shotnine/encore/releases/download/v0.2.0/Encore-0.2.0.ipa",
+          "size": 3980181,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.1.1",
           "buildVersion": "2",
           "date": "2026-12-25",
@@ -50,6 +59,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Encore 0.2.0",
+      "identifier": "release-0.2.0",
+      "caption": "Record and edit your takes in Encore.",
+      "date": "2026-12-25",
+      "tintColor": "#FF4F7B",
+      "appID": "com.shotnine.encore",
+      "notify": true,
+      "url": "https://github.com/shotnine/encore/releases/tag/v0.2.0"
+    },
     {
       "title": "Encore 0.1.1",
       "identifier": "release-0.1.1",
