@@ -5,11 +5,10 @@ import UniformTypeIdentifiers
 struct RootView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
-    @State private var showPlayer = false
 
     var body: some View {
         tabs
-            .sheet(isPresented: $showPlayer) { NowPlayingView().presentationDragIndicator(.visible) }
+            .sheet(isPresented: $player.showing) { NowPlayingView().presentationDragIndicator(.visible) }
             .alert("Encore", isPresented: Binding(get: { library.problem != nil }, set: { if !$0 { library.problem = nil } })) {
                 Button("OK") {}
             } message: { Text(library.problem ?? "") }
@@ -32,7 +31,7 @@ struct RootView: View {
         }
     }
 
-    private func open() { if player.current != nil { showPlayer = true } }
+    private func open() { player.show() }
 
     private func tabView(_ wrap: @escaping (AnyView) -> AnyView) -> some View {
         TabView {
@@ -117,7 +116,7 @@ struct RecordingRow: View {
         let r = recording
         let isCurrent = player.current?.id == r.id
         HStack(spacing: 12) {
-            Button { player.play(list, from: r, shuffle: player.queue.shuffled) } label: {
+            Button { player.open(r, in: list) } label: {
                 HStack(spacing: 12) {
                     ArtworkView(seed: Artwork.seed(r), song: r.songID != nil, corner: 6).frame(width: 46, height: 46)
                         .overlay {
@@ -270,7 +269,7 @@ struct HomeView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(list) { r in
-                            Button { player.play(list, from: r) } label: {
+                            Button { player.open(r, in: list) } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     ArtworkView(seed: Artwork.seed(r), song: r.songID != nil, corner: 10).frame(width: 150, height: 150)
                                     Text(library.title(r)).font(.subheadline).lineLimit(1)

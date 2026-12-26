@@ -4,12 +4,6 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Encore</string>
-	<key>CFBundleName</key>
-	<string>Encore</string>
-	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
-	<key>CFBundleVersion</key>
-	<string>1</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -27,11 +21,15 @@
 			</array>
 		</dict>
 	</array>
+	<key>CFBundleName</key>
+	<string>Encore</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.1</string>
+	<key>CFBundleVersion</key>
+	<string>2</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
-	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Encore listens to your recordings to sort them by song and show lyrics.</string>
@@ -39,6 +37,8 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

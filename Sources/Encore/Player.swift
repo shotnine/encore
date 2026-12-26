@@ -14,6 +14,10 @@ final class Player: ObservableObject {
     @Published var speed: Float = 1 { didSet { if playing { av.rate = speed }; av.defaultRate = speed; showNowPlaying() } }
     @Published private(set) var sleepAt: Date?
     let clock = PlayClock()
+    /// The full-screen player, and which side of it shows.
+    enum Page { case art, lyrics, queue }
+    @Published var showing = false
+    @Published var page = Page.lyrics
 
     private let library: Library
     private let av = AVPlayer()
@@ -63,6 +67,19 @@ final class Player: ObservableObject {
         guard !list.isEmpty else { return }
         queue.play(list.map(\.id), startingAt: from?.id, shuffle: shuffle ?? false)
         load(); play()
+    }
+
+    /// A tapped recording: plays it with its lyrics on screen. One that's already on isn't started over.
+    func open(_ r: Recording, in list: [Recording]) {
+        if current?.id == r.id { if !playing { play() } } else { play(list, from: r, shuffle: queue.shuffled) }
+        show()
+    }
+
+    /// Opens the full-screen player on the lyrics, or on the cover when there are none to show.
+    func show() {
+        guard let r = current else { return }
+        page = r.words.isEmpty && library.song(r.songID)?.lyrics == nil ? .art : .lyrics
+        showing = true
     }
 
     private func load(at time: Double = 0) {

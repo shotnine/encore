@@ -7,14 +7,18 @@ struct NowPlayingView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
     @Environment(\.dismiss) private var dismiss
-    enum Page { case art, lyrics, queue }
-    @State private var page = Page.art
+    /// On the lyrics screen the controls fade away while it plays, leaving only the words.
+    @State private var controlsShown = true
+    @State private var wake = 0
+    private var page: Player.Page { player.page }
+    private var hidden: Bool { page == .lyrics && player.playing && !controlsShown }
 
     var body: some View {
         ZStack {
             if let r = player.current {
                 LinearGradient(colors: Artwork.colors(Artwork.seed(r)), startPoint: .top, endPoint: .bottom)
                     .overlay(.black.opacity(0.35)).ignoresSafeArea()
+                    .animation(.easeInOut(duration: 0.8), value: r.id)
                 VStack(spacing: 18) {
                     if page == .art {
                         Spacer(minLength: 0)
@@ -22,27 +26,63 @@ struct NowPlayingView: View {
                             .shadow(color: .black.opacity(0.4), radius: 24, y: 14)
                             .scaleEffect(player.playing ? 1 : 0.82)
                             .animation(.spring(duration: 0.45, bounce: 0.3), value: player.playing)
+                            .onTapGesture { turn(.lyrics) }
+                            .accessibilityHidden(false).accessibilityLabel("Show Lyrics").accessibilityAddTraits(.isButton)
                         Spacer(minLength: 0)
                         titleRow(r)
                     } else {
                         HStack(spacing: 12) {
                             ArtworkView(seed: Artwork.seed(r), song: r.songID != nil, corner: 6).frame(width: 54, height: 54)
+                                .onTapGesture { turn(.art) }
+                                .accessibilityHidden(false).accessibilityLabel("Show Cover").accessibilityAddTraits(.isButton)
                             titleRow(r, small: true)
                         }
                         .padding(.top, 12)
-                        if page == .lyrics { LyricsView(recording: r, clock: player.clock) } else { QueueView() }
+                        if page == .lyrics {
+                            LyricsView(recording: r, clock: player.clock)
+                                .simultaneousGesture(TapGesture().onEnded { showControls() })
+                                // Scrolling back brings the controls up, reading on puts them away.
+                                .simultaneousGesture(DragGesture(minimumDistance: 25).onChanged { v in
+                                    if v.translation.height > 0 { showControls() } else if player.playing, controlsShown, canHide { withAnimation(.easeInOut(duration: 0.35)) { controlsShown = false } }
+                                })
+                        } else { QueueView() }
                     }
-                    Scrubber(clock: player.clock, duration: r.duration)
-                    controls
-                    VolumeBar().frame(height: 26)
-                    bottomBar
+                    if !hidden {
+                        VStack(spacing: 18) {
+                            Scrubber(clock: player.clock, duration: r.duration)
+                            controls
+                            VolumeBar().frame(height: 26)
+                            bottomBar
+                        }
+                        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in if page == .lyrics { wake += 1 } })
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
                 .padding(.horizontal, 26).padding(.top, 22).padding(.bottom, 10)
             }
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        .animation(.easeInOut(duration: 0.35), value: player.playing)
+        // Restarts whenever the controls are used, so they don't leave from under a finger.
+        .task(id: "\(page)\(player.playing)\(controlsShown)\(wake)") {
+            guard page == .lyrics, player.playing, controlsShown, canHide else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.5)) { controlsShown = false } }
+        }
         .onChange(of: player.current == nil) { _, none in if none { dismiss() } }
+    }
+
+    private var canHide: Bool { !UIAccessibility.isVoiceOverRunning && player.current?.words.isEmpty == false }
+
+    private func showControls() {
+        wake += 1
+        if !controlsShown { withAnimation(.easeInOut(duration: 0.35)) { controlsShown = true } }
+    }
+
+    private func turn(_ p: Player.Page) {
+        controlsShown = true
+        withAnimation(.snappy) { player.page = p }
     }
 
     private func titleRow(_ r: Recording, small: Bool = false) -> some View {
@@ -104,8 +144,8 @@ struct NowPlayingView: View {
         .padding(.horizontal, 30)
     }
 
-    private func tab(_ icon: String, _ p: Page, _ label: String) -> some View {
-        Button { withAnimation(.snappy) { page = page == p ? .art : p } } label: {
+    private func tab(_ icon: String, _ p: Player.Page, _ label: String) -> some View {
+        Button { turn(page == p ? .art : p) } label: {
             Image(systemName: icon).font(.title3).frame(width: 44, height: 44)
                 .background(page == p ? Color.white.opacity(0.25) : .clear, in: Circle())
         }
@@ -158,7 +198,7 @@ struct LyricsView: View {
         let now = lines.lastIndex { $0.start <= clock.time + 0.15 }
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 26) {
                     if lines.isEmpty {
                         if let l = song?.lyrics {
                             Text("These couldn't be timed to this take.").font(.footnote).opacity(0.6)
@@ -170,8 +210,9 @@ struct LyricsView: View {
                     }
                     ForEach(lines.indices, id: \.self) { i in
                         Button { player.seek(lines[i].start); holdUntil = .distantPast } label: {
-                            Text(lines[i].text).font(.title.bold()).multilineTextAlignment(.leading)
+                            Text(lines[i].text).font(.system(size: 32, weight: .bold)).multilineTextAlignment(.leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .scaleEffect(i == now ? 1 : 0.96, anchor: .leading)
                                 .opacity(i == now ? 1 : 0.38)
                                 .blur(radius: i == now || Date() < holdUntil ? 0 : 0.8)
                                 .animation(.easeOut(duration: 0.25), value: now)
@@ -182,7 +223,7 @@ struct LyricsView: View {
                         Text(song?.lyrics == nil ? "As heard by speech recognition." : "As heard: the song's lyrics couldn't be timed to this take.").font(.footnote).opacity(0.6)
                     }
                 }
-                .padding(.vertical, 40)
+                .padding(.top, 40).padding(.bottom, 260)
             }
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08),
                                          .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
