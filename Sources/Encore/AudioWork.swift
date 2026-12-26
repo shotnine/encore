@@ -52,21 +52,29 @@ enum AudioWork {
     static func composition(_ list: EditList, files: [String: URL]) async throws -> (AVMutableComposition, channels: Int) {
         let comp = AVMutableComposition()
         guard let track = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw AudioFailure.unreadable }
-        var sources: [String: AVAssetTrack] = [:], channels = 1
+        // A track doesn't keep its asset alive, and can't be inserted once the asset is gone: hold on to both.
+        var sources: [String: (asset: AVURLAsset, track: AVAssetTrack, range: CMTimeRange)] = [:], channels = 1
         var at = CMTime.zero
         for s in list.segments {
             if sources[s.source] == nil {
-                guard let u = files[s.source], let t = try await AVURLAsset(url: u, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-                    .loadTracks(withMediaType: .audio).first else { throw AudioFailure.unreadable }
-                sources[s.source] = t
-                if let f = try await t.load(.formatDescriptions).first, let d = CMAudioFormatDescriptionGetStreamBasicDescription(f) {
+                guard let u = files[s.source] else { throw AudioFailure.unreadable }
+                let asset = AVURLAsset(url: u, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+                guard let t = try await asset.loadTracks(withMediaType: .audio).first else { throw AudioFailure.unreadable }
+                let (formats, range) = try await t.load(.formatDescriptions, .timeRange)
+                sources[s.source] = (asset, t, range)
+                if let f = formats.first, let d = CMAudioFormatDescriptionGetStreamBasicDescription(f) {
                     channels = max(channels, min(Int(d.pointee.mChannelsPerFrame), 2))
                 }
             }
+            let source = sources[s.source]!
             let r = CMTimeRange(start: CMTime(seconds: s.start, preferredTimescale: 48000), end: CMTime(seconds: s.end, preferredTimescale: 48000))
-            try track.insertTimeRange(r, of: sources[s.source]!, at: at)
+                .intersection(source.range)
+            guard r.duration > .zero else { continue }
+            try track.insertTimeRange(r, of: source.track, at: at)
             at = at + r.duration
         }
+        withExtendedLifetime(sources) {}
+        guard at > .zero else { throw AudioFailure.unreadable }
         return (comp, channels)
     }
 

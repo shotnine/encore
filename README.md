@@ -26,4 +26,5 @@ This is an early version and hasn't been tested widely on iPhones yet.
 ## Build
 
 - `./check.sh` tests the sorting, naming, lyrics timing and queue on Linux.
+- `./check-mac.sh` tests playing, joining and saving sound on macOS (in a WSML virtual machine).
 - `./build.sh` builds the IPA with xtool (`--same` keeps the version).
