@@ -26,8 +26,29 @@
           "NSSpeechRecognitionUsageDescription": "Encore listens to your recordings to sort them by song and show lyrics."
         }
       },
-      "versions": []
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "1",
+          "date": "2026-12-25",
+          "localizedDescription": "First version: your voice memo covers, sorted by what you sing.\n\n- Listens to each recording on the iPhone and groups takes of the same song.\n- Shuffle, repeat, queue, playlists, lock screen controls, AirPlay, speed and sleep timer.\n- Playlists that fill themselves with recordings where certain words are sung.\n- Lyrics timed to your own take, with optional lookup on lrclib.net.\n- An early version: speech recognition of singing varies, so some takes may need sorting by hand.",
+          "downloadURL": "https://github.com/shotnine/encore/releases/download/v0.1.0/Encore-0.1.0.ipa",
+          "size": 2819438,
+          "minOSVersion": "17.0"
+        }
+      ]
     }
   ],
-  "news": []
+  "news": [
+    {
+      "title": "Encore 0.1.0",
+      "identifier": "release-0.1.0",
+      "caption": "First version: your voice memo covers, sorted by what you sing.",
+      "date": "2026-12-25",
+      "tintColor": "#FF4F7B",
+      "appID": "com.shotnine.encore",
+      "notify": true,
+      "url": "https://github.com/shotnine/encore/releases/tag/v0.1.0"
+    }
+  ]
 }
