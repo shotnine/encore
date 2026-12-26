@@ -1,0 +1,5 @@
+version: 1
+bundleID: com.shotnine.encore
+product: Encore
+infoPath: Support/Info.plist
+iconPath: Support/AppIcon.png
